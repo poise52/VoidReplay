@@ -1,6 +1,6 @@
 // Module: void-platform-win::capture
-// Purpose: Shared worker-thread sink, CaptureMsg enum, and thread launchers for video and audio capture pipelines.
-// Key items: CaptureMsg, WorkerSink, spawn_video, spawn_audio.
+// Purpose: Shared worker-thread sink and the Windows implementation of void_core::Capture.
+// Key items: WindowsCapture, WorkerSink, spawn_audio.
 // Notes: Uses bounded crossbeam channels and an AtomicBool stop flag so capture threads exit promptly and report errors without panicking.
 
 use std::{
@@ -13,7 +13,9 @@ use std::{
 };
 
 use crossbeam_channel::{SendTimeoutError, Sender, TrySendError};
-use void_core::{Budget, CaptureEvent, Packet, Settings, Source, Track};
+use void_core::{
+    Budget, Capture, CaptureEvent, CaptureJob, CaptureMsg, Packet, Track, WindowHandle,
+};
 
 use crate::{audio, video};
 
@@ -68,14 +70,6 @@ pub fn idle_ms() -> Option<u32> {
 #[must_use]
 pub const fn idle_ms() -> Option<u32> {
     None
-}
-
-#[derive(Debug)]
-pub enum CaptureMsg {
-    Packet(Packet),
-    Track(Track),
-    Event(CaptureEvent),
-    End,
 }
 
 pub(crate) struct WorkerSink {
@@ -188,70 +182,48 @@ impl WorkerSink {
     }
 }
 
-pub fn spawn_video(
-    source: Source,
-    settings: Settings,
-    tx: Sender<CaptureMsg>,
-    stop: Arc<AtomicBool>,
-    budget: Budget,
-) -> JoinHandle<()> {
-    spawn_video_controlled(source, settings, tx, stop, budget, Arc::default())
+/// Desktop capture and WASAPI behind the pipeline's contract.
+#[derive(Debug, Clone, Copy)]
+pub struct WindowsCapture;
+
+impl Capture for WindowsCapture {
+    fn start(&self, job: CaptureJob) -> Vec<JoinHandle<()>> {
+        let sound = (job.settings.audio != "off").then(|| job.clone());
+        std::iter::once(spawn_video(job)).chain(sound.map(spawn_audio)).collect()
+    }
+
+    fn now(&self) -> i64 {
+        crate::now()
+    }
+
+    fn idle_ms(&self) -> Option<u32> {
+        idle_ms()
+    }
+
+    fn application(&self, monitor: WindowHandle) -> Option<String> {
+        crate::foreground::application(monitor)
+    }
 }
 
-pub fn spawn_video_controlled(
-    source: Source,
-    settings: Settings,
-    tx: Sender<CaptureMsg>,
-    stop: Arc<AtomicBool>,
-    budget: Budget,
-    standby: Arc<AtomicBool>,
-) -> JoinHandle<()> {
+fn spawn_video(job: CaptureJob) -> JoinHandle<()> {
     thread::spawn(move || {
-        let sink = WorkerSink::new(tx, stop, budget, standby);
+        let sink = WorkerSink::new(job.tx, job.stop, job.budget, job.video_idle);
         #[cfg(windows)]
         let _task = MediaTask::register(windows::core::w!("Capture"));
-        if let Err(err) = video::run_video(&sink, &source, &settings) {
+        if let Err(err) = video::run_video(&sink, &job.source, &job.settings) {
             sink.emit_event(CaptureEvent::Fatal(err.to_string()));
         }
         sink.finish();
     })
 }
 
-pub fn spawn_audio(
-    source: Source,
-    settings: Settings,
-    tx: Sender<CaptureMsg>,
-    stop: Arc<AtomicBool>,
-    budget: Budget,
-) -> JoinHandle<()> {
-    spawn_audio_controlled(source, settings, tx, stop, budget, Arc::default())
-}
-
-pub fn spawn_audio_controlled(
-    source: Source,
-    settings: Settings,
-    tx: Sender<CaptureMsg>,
-    stop: Arc<AtomicBool>,
-    budget: Budget,
-    standby: Arc<AtomicBool>,
-) -> JoinHandle<()> {
-    spawn_audio_session(source, settings, tx, stop, budget, standby, Arc::default())
-}
-
-pub fn spawn_audio_session(
-    source: Source,
-    settings: Settings,
-    tx: Sender<CaptureMsg>,
-    stop: Arc<AtomicBool>,
-    budget: Budget,
-    standby: Arc<AtomicBool>,
-    mic_muted: Arc<AtomicBool>,
-) -> JoinHandle<()> {
+#[must_use]
+pub fn spawn_audio(job: CaptureJob) -> JoinHandle<()> {
     thread::spawn(move || {
-        let sink = WorkerSink::new(tx, stop, budget, standby);
+        let sink = WorkerSink::new(job.tx, job.stop, job.budget, job.audio_idle);
         #[cfg(windows)]
         let _task = MediaTask::register(windows::core::w!("Audio"));
-        if let Err(err) = audio::run_audio(&sink, &source, &settings, &mic_muted)
+        if let Err(err) = audio::run_audio(&sink, &job.source, &job.settings, &job.mic_muted)
             && !sink.is_stopped()
         {
             sink.emit_event(CaptureEvent::Fatal(err.to_string()));

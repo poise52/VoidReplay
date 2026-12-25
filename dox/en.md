@@ -2,7 +2,7 @@
 
 # VOID // REPLAY
 
-Save the last seconds of gameplay with one key or record an entire match on Windows 11 x64. VOID runs in the system tray. Pick a game, adjust audio and review clips directly in the overlay.
+Save the last seconds of gameplay with one key or record an entire match on Windows 10 2004+ or Windows 11 x64. VOID runs in the system tray. Pick a game, adjust audio and review clips directly in the overlay.
 
 **[Installer 0.21.0](https://github.com/kiora12/VoidReplay/releases/download/v0.21.0/VoidReplay-0.21.0-Setup-x64.msi)** · **[Portable ZIP](https://github.com/kiora12/VoidReplay/releases/download/v0.21.0/VoidReplay-0.21.0-win64.zip)** · [Latest release](https://github.com/kiora12/VoidReplay/releases/latest) · [All versions](https://github.com/kiora12/VoidReplay/blob/main/.github/versions.md)
 
@@ -45,6 +45,15 @@ VOID verifies the release manifest signature and package checksum. The installer
 
 In exclusive full screen, opening the overlay can briefly freeze the picture. Use the clip shortcut in the game to avoid a display mode change.
 
+## Windows 10
+
+VOID needs the x64 edition of Windows 10 version 2004 (build 19041) or later. On older builds it shows a message and exits. Run `winver` to see your build number.
+
+- **Capture border.** Windows draws a yellow border around a game window while it is being recorded. Windows 10 cannot turn it off because the setting first appeared in build 20348. To record a full-screen game without the border, choose the monitor. VOID then uses DXGI Desktop Duplication. The desktop is recorded through Windows Graphics Capture, with the border. DXGI capture leaves out the mouse pointer drawn by Windows. A cursor drawn by the game itself stays in the clip.
+- **Blur.** Overlay widgets have a plain translucent background without the system blur. The same applies to Windows 11 before 22H2 (build 22621).
+- **Game audio.** Microsoft officially lists build 20348 for capturing the audio of a single app. It usually works on Windows 10 2004 and later. If Windows does not provide the game audio, recording continues without it and VOID shows a warning. VOID never switches to system audio on its own, so other people's conversations stay out of your clip. You can select **All Windows audio** yourself.
+- **Panel and log.** If the panel fails to open on the graphics card, VOID tries software rendering once. If that also fails, a window shows the reason and the path to the log, `%LOCALAPPDATA%\VoidReplay\void.log`. At startup the log records the Windows build, graphics cards and selected renderer. If Windows cannot hide VOID windows from capture, the panel closes while a monitor is being recorded.
+
 ## Help and development
 
 [TESTS](../TESTS.md) · [THIRD-PARTY](../THIRD-PARTY.md) · [VERSIONING](../VERSIONING.md)
@@ -55,7 +64,7 @@ In exclusive full screen, opening the overlay can briefly freeze the picture. Us
 
 > The detailed guide below is machine-translated from [Russian](ru.md).
 
-Game recording and instant replay for Windows 11 x64. Open Capture, select the game, enable Replay and press **PgDn** to save a clip. By default, **Ctrl+Alt+V** opens the overlay and **F9** starts or stops recording. Check **Hotkeys** for your bindings.
+Game recording and instant replay for Windows 10 2004+ and Windows 11 x64. Open Capture, select the game, enable Replay and press **PgDn** to save a clip. By default, **Ctrl+Alt+V** opens the overlay and **F9** starts or stops recording. Check **Hotkeys** for your bindings.
 
 ## Updates
 
@@ -214,7 +223,7 @@ For the portable encoder test, extract the full ZIP, run `tests\encoder.cmd` and
 
 The overlay includes all six VOID sections, including keyboard settings, auto boot and record folders. Open the six to change parameters, and the palette to shape widgets. The main app stays in the system tray.
 
-VOID is a native Windows 11 x64 app based on the VoidReplay 0.1.5 archive from Telegram with the fix2 patches. The 0.1.7 panel and widgets were rebuilt with egui 0.38.1 and eframe 0.38.1. Graphics use wgpu and DirectComposition on DirectX 12. The app uses no HTML, JavaScript, WebView2 or browser process.
+VOID is a native app for Windows 10 2004+ and Windows 11 x64, based on the VoidReplay 0.1.5 archive from Telegram with the fix2 patches. The 0.1.7 panel and widgets were rebuilt with egui 0.38.1 and eframe 0.38.1. Graphics use wgpu and DirectComposition on DirectX 12. The app uses no HTML, JavaScript, WebView2 or browser process.
 
 ## Quick start
 
@@ -239,7 +248,7 @@ To quit completely, save your clip and choose **Exit** from the tray menu. Unsav
 - Settings → Appearance. Turn on " Run VOID in the system tray when you enter Windows " to add a tag for the current user. Initially, the auto start is off. For automatic recording of the selected game, there is a separate parameter in " Video ".
 - Manual update of the portable version. Extract `VoidReplay-X.Y.Z-x64` next to the old folder. Quit the old version from the tray and start the new one. On the first launch, it will carry its existing auto-start tag. The off-start will remain off. Running an older version won't bring the tag back. If you change the location or name of the folder, enable auto-start at a new location via " Officiation ".
 - Gallery → Change the folder or Video → Record Folder → Change. Select the root directory. Inside the VOID, it will create or reuse an application subfolder such as deadlock. To capture the window, the name is taken from the process, for monitor   from the active application at the command moment. If the application cannot be identified, " Desktop " is used. The new route applies to the next session. The old clips stay in place. The gallery reads videos with any name, including NVIDIA App recordings. In a normal folder, there are three levels of subfolders checked, one at the root of the disk. Hidden, systemic and linked folders are omitted. For a deeply embedded collection, indicate its directory.
-- Settings → Video → Capture border. VOID requests a capture without a yellow frame at each launch. If Windows has left the frame, click " Allow ", confirm the system request when it appears and restart the capture.
+- Settings → Video → Capture border. VOID requests a capture without a yellow frame at each launch. If Windows has left the frame, click " Allow ", confirm the system request when it appears and restart the capture. On Windows 10 the border [cannot be turned off](#windows-10).
 
 ## Watching clips
 
@@ -295,7 +304,7 @@ Quit VOID from the tray. For MSI installations go to **Windows Settings → Apps
 
 ## Building from source
 
-Install stable Rust for `x86_64-pc-windows-msvc`, Visual Studio Build Tools with C++ x64 and Windows SDK, VC Redist and LLVM with libclang.dll. The build uses `Cargo.lock`. Run these commands in PowerShell from the source root.
+Install rustup with the `x86_64-pc-windows-msvc` target, Visual Studio Build Tools with C++ x64 and Windows SDK, VC Redist and LLVM with libclang.dll. The build uses `Cargo.lock`, and `rust-toolchain.toml` pins the Rust version. Run these commands in PowerShell from the source root.
 
 ```powershell
 $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'

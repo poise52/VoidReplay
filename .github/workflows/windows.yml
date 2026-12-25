@@ -1,0 +1,74 @@
+name: Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+jobs:
+  build:
+    name: Проверки и сборка x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # rustfmt.toml требует LF, а Git в образе Windows по умолчанию ставит CRLF.
+      - name: Переводы строк как в репозитории
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust из rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+
+      - name: Форматирование
+        run: cargo fmt --all -- --check
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Пока EXE не собран, build.ps1 -SkipBuild загружает FFmpeg, сверяет SHA-256
+      # и останавливается. Эта остановка ожидаема, результат проверяется ниже.
+      # FFMPEG_DIR нельзя задать раньше, иначе build.ps1 ничего не загрузит.
+      - name: FFmpeg
+        run: |
+          try { .\build.ps1 -SkipBuild } catch { Write-Host "$_" }
+          $ffmpeg = Join-Path $PWD 'deps\ffmpeg'
+          if (!(Test-Path "$ffmpeg\bin\avcodec-62.dll")) { throw 'FFmpeg не подготовлен.' }
+          "FFMPEG_DIR=$ffmpeg" >> $env:GITHUB_ENV
+          "$ffmpeg\bin" >> $env:GITHUB_PATH
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Тесты с #[ignore] требуют рабочего стола, видеокарты или тестового ролика.
+      - name: Тесты
+        run: cargo test --workspace --locked
+
+      - name: Релизная сборка
+        run: .\build.ps1
+
+      # GitHub сам упаковывает папку в ZIP.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: VoidReplay-win64-${{ github.sha }}
+          path: dist
+          if-no-files-found: error
+          retention-days: 14

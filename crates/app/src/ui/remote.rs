@@ -69,10 +69,20 @@ impl Client {
         None
     }
     pub(super) fn send(&self, request: Request) -> Result<()> {
-        let control = matches!(request, Request::Protected(_) | Request::Closing | Request::Quit);
+        let control = matches!(
+            request,
+            Request::Protected(_) | Request::Failed(_) | Request::Closing | Request::Quit
+        );
         self.pipe.tx.post(request, control, |prev, next| {
             matches!((prev, next), (Request::Settings(_, _, false), Request::Settings(_, _, false)))
         })
+    }
+    /// The host outlives this process and shows the reason to the user.
+    pub(super) fn fail(self, error: &anyhow::Error) {
+        if let Err(e) = self.send(Request::Failed(format!("{error:#}"))) {
+            log(&format!("UI · {e}"));
+        }
+        self.finish();
     }
     pub(super) fn finish(self) {
         if let Err(e) = self.send(Request::Closing) {
@@ -87,7 +97,12 @@ impl Client {
 impl VoidApp {
     pub(super) fn sync_remote(&mut self, group: Vec<WindowHandle>) -> Result<()> {
         if self.filter_windows != group {
-            self.apply_sharing(false)?;
+            // The host decides what an unprotected window may do. Withholding
+            // this report would only make it give up on a working panel.
+            let protected = self
+                .apply_sharing(false)
+                .inspect_err(|error| log(&format!("UI · {error}")))
+                .is_ok();
             let client = self.remote.as_mut().context("Нет соединения с VOID")?;
             client.permitted = false;
             client.generation = client.generation.wrapping_add(1);
@@ -105,6 +120,7 @@ impl VoidApp {
                 opening: self.pending_open.is_some(),
                 handles: group.iter().map(|w| w.0).collect(),
                 overlay,
+                protected,
             })?;
             self.filter_windows = group;
         }

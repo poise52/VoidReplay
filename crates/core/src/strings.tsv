@@ -409,6 +409,7 @@ H.264 и AAC. Быстрое сохранение без конвертации	
 При долгом простое повтор ждёт активности и продолжает работу автоматически. Для следующего клипа нужно до 3 секунд нового видео	After prolonged inactivity, replay waits and resumes automatically. The next clip needs up to 3 seconds of fresh video	长时间无操作时回放会暂停，恢复操作后自动继续。下一段片段需要最多 3 秒的新画面	پس از وقفهٔ طولانی بازپخش خودکار ادامه می‌یابد. کلیپ بعدی تا ۳ ثانیه ویدیوی تازه نیاز دارد
 Рамка захвата	Capture border	捕获边框	کادر ضبط
 Захват без жёлтой рамки	Capture without yellow border	隐藏黄色捕获边框	ضبط بدون کادر زرد
+Эта версия Windows показывает жёлтую рамку при записи окна и рабочего стола. Чтобы записать полноэкранную игру без рамки, выберите монитор	This version of Windows shows a yellow border when recording a window or the desktop. To record a fullscreen game without it, select the monitor	此版本的 Windows 在录制窗口和桌面时会显示黄色边框。要录制没有边框的全屏游戏，请选择显示器	این نسخهٔ Windows هنگام ضبط پنجره و دسکتاپ کادر زرد نشان می‌دهد. برای ضبط بازی تمام‌صفحه بدون کادر، نمایشگر را انتخاب کنید
 VOID запрашивает режим без рамки для каждого сеанса. Если Windows требует разрешение, предоставьте его и перезапустите захват	VOID requests borderless capture each session. If Windows asks, grant permission and restart capture	VOID 每次捕获都会请求隐藏边框。如 Windows 提示，请授予权限并重新启动捕获	برنامه در هر نوبت اجازهٔ ضبط بدون کادر می‌خواهد. اگر ویندوز درخواست کرد، اجازه دهید و ضبط را دوباره شروع کنید
 Разрешить	Allow	允许	اجازه دادن
 Изменить	Change	更改	تغییر
@@ -753,6 +754,9 @@ F12 зарезервирована Windows	Windows reserves F12	F12 为 Windows 
 Заняты все поверхности кодировщика · пропущено за сеанс	All encoder surfaces in use · frames dropped this session	所有编码器缓冲表面均被占用 · 本次丢帧数	همهٔ سطح‌های رمزگذار مشغول‌اند · فریم‌های ازدست‌رفته در این نشست
 Аппаратный кодировщик недоступен. VOID использует процессор. Для снижения нагрузки включите Potato Mode	Hardware encoding is unavailable. VOID is using the CPU. Enable Potato Mode to reduce the load	硬件编码器不可用，VOID 正在使用 CPU。启用 Potato Mode 可降低负载	رمزگذار سخت‌افزاری در دسترس نیست. VOID از پردازنده استفاده می‌کند. برای کاهش بار، Potato Mode را فعال کنید
 Микрофон недоступен. Захват продолжается без голоса	Microphone unavailable. Capture continues without voice	麦克风不可用，将继续录制，不含人声	میکروفون در دسترس نیست. ضبط بدون صدای شما ادامه دارد
+Windows не отдала звук игры. Захват продолжается без него	Windows did not provide the game audio. Capture continues without it	Windows 未提供游戏声音，将继续录制，不含该声音	Windows صدای بازی را در اختیار نگذاشت. ضبط بدون آن ادامه دارد
+Windows не отдала звук игры. Перезапустите захват или выберите «Весь звук Windows». Тогда в клип попадут и другие программы	Windows did not provide the game audio. Restart capture or select “All Windows audio”. The clip will then include other apps	Windows 未提供游戏声音。请重新开始捕获，或选择「全部系统声音」。片段将包含其他应用的声音	Windows صدای بازی را در اختیار نگذاشت. ضبط را دوباره شروع کنید یا «همهٔ صداهای ویندوز» را انتخاب کنید. در این حالت صدای برنامه‌های دیگر هم در کلیپ می‌آید
+Голосовой чат недоступен. Захват продолжается без него	Voice chat unavailable. Capture continues without it	语音聊天不可用，将继续录制，不含该声音	گفتگوی صوتی در دسترس نیست. ضبط بدون آن ادامه دارد
 Включите микрофон для проверки	Enable the microphone to test it	请先打开麦克风再测试	برای آزمایش، میکروفون را فعال کنید
 Тайм-аут проверки микрофона	Microphone test timed out	麦克风测试超时	مهلت آزمایش میکروفون به پایان رسید
 Сбой ожидания микрофона	Failed while waiting for the microphone	等待麦克风时出错	خطا هنگام انتظار برای میکروفون
@@ -1196,6 +1200,15 @@ MP4 вместо	MP4 instead of	已保存为 MP4，原格式为	فرمت MP4 ب�
 Не удалось запросить защиту окон VOID	Could not request exclusion of VOID windows from capture	无法请求在捕获中排除 VOID 窗口	درخواست مستثنی کردن پنجره‌های VOID از ضبط ناموفق بود
 Оверлей · Windows не разрешила передачу фокуса	Overlay · Windows blocked the focus change	游戏叠加层 · Windows 阻止了焦点切换	پنل شناور · ویندوز اجازهٔ انتقال تمرکز را نداد
 Интерфейс закрылся. Откройте его снова через трей	Interface closed. Reopen it from the system tray	界面已关闭，请从系统托盘重新打开	رابط بسته شد. آن را دوباره از سینی سیستم باز کنید
+VOID не запустился	VOID could not start	VOID 无法启动	VOID اجرا نشد
+Панель VOID не открылась	The VOID panel did not open	VOID 面板未能打开	پنل VOID باز نشد
+Панель не ответила за 12 секунд	The panel did not respond within 12 seconds	面板在 12 秒内没有响应	پنل ظرف ۱۲ ثانیه پاسخ نداد
+Процесс панели завершился раньше времени	The panel process exited unexpectedly	面板进程意外退出	فرایند پنل پیش از موعد پایان یافت
+Нужна Windows 10 версии 2004 или новее. Обновите систему	Windows 10 version 2004 or later is required. Update your system	需要 Windows 10 版本 2004 或更高版本。请更新系统	به Windows 10 نسخهٔ 2004 یا جدیدتر نیاز است. سیستم را به‌روزرسانی کنید
+Сейчас установлена сборка	Installed build	当前系统内部版本	نسخهٔ ساخت نصب‌شده
+Windows не скрывает окна VOID от записи экрана. Остановите запись монитора, чтобы открыть панель	Windows cannot hide VOID windows from screen recording. Stop recording the monitor to open the panel	Windows 无法在屏幕录制中隐藏 VOID 窗口。请停止录制显示器后再打开面板	Windows نمی‌تواند پنجره‌های VOID را از ضبط صفحه پنهان کند. برای باز کردن پنل، ضبط نمایشگر را متوقف کنید
+Программная отрисовка недоступна	Software rendering is unavailable	软件显示模式不可用	رندر نرم‌افزاری در دسترس نیست
+Подробности в журнале	Details are in the log	详细信息见日志	جزئیات در گزارش
 В режиме «Только клипы» запись видео отключена	Video recording is off in Clips only mode	仅片段模式下已禁用录像	در حالت «فقط کلیپ» ضبط ویدیو غیرفعال است
 Настройка повтора не сохранена	Could not save your replay preference	无法保存即时回放设置	تنظیم بازپخش ذخیره نشد
 Источник не удалось запомнить. При следующем запуске выберите его вручную	Could not save the source. Select it manually next time you start VOID	无法记住所选来源，请在下次启动时手动选择	منبع ذخیره نشد. در اجرای بعدی آن را دستی انتخاب کنید
@@ -1227,3 +1240,6 @@ VOID завершает работу	VOID is closing	VOID 正在退出	VOID در
 Автозапуск VOID перенесён на новую портативную версию	VOID startup now uses the new portable version	VOID 开机启动已切换至新版便携版	اجرای خودکار VOID به نسخهٔ قابل حمل جدید منتقل شد
 Не удалось обновить ярлык автозапуска	Could not update the startup shortcut	无法更新启动快捷方式	میان‌بر اجرای خودکار به‌روز نشد
 VOID · фоновый процесс завершён	VOID · background process stopped	VOID · 后台进程已停止	VOID · فرایند پس‌زمینه پایان یافت
+ОЗУ	RAM	内存	حافظه
+Прежний размер видео сохранён	Video size left unchanged	视频尺寸保持不变	اندازهٔ ویدیو تغییر نکرد
+Аудиоблок короче заявленной длины	Audio block is shorter than declared	音频块短于声明长度	بلوک صدا کوتاه‌تر از طول اعلام‌شده است

@@ -146,8 +146,14 @@ pub enum CaptureEvent {
     VideoDrops(i32),
     VideoResize,
     OverlayFilter(i32),
-    AudioPeak { channel: usize, percent: i32 },
-    MicrophoneLost,
+    AudioPeak {
+        channel: usize,
+        percent: i32,
+    },
+    /// One input failed. Its track continues in silence.
+    AudioLost {
+        channel: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]

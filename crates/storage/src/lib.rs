@@ -643,8 +643,7 @@ pub fn gallery(dir: &Path) -> (Vec<ClipInfo>, Vec<PathBuf>) {
             let marks = meta
                 .get("marks")
                 .and_then(Value::as_array)
-                .map(|arr| arr.iter().filter_map(Value::as_f64).collect())
-                .unwrap_or_default();
+                .map_or_else(Vec::new, |arr| arr.iter().filter_map(Value::as_f64).collect());
             Some(ClipInfo { id, name: file_name, game, duration, date, size, marks, path })
         })
         .collect();

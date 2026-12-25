@@ -12,6 +12,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use void_core::WindowsBuild;
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE};
 
 pub(super) enum Input {
@@ -31,8 +32,10 @@ pub(super) fn monitor_item(
 /// Only used for a user-selected monitor. Reopen WGC across fullscreen
 /// transitions, even if the output geometry did not change. A frozen session
 /// is replaced with duplication and stays there until the next transition.
+/// Builds that cannot hide the WGC border start fullscreen on duplication.
 #[derive(Default)]
 pub(super) struct DesktopMode {
+    windows: WindowsBuild,
     retry_at: u64,
     refusals: u8,
     last_image: u64,
@@ -43,6 +46,14 @@ pub(super) struct DesktopMode {
 }
 
 impl DesktopMode {
+    pub(super) fn new(windows: WindowsBuild) -> Self {
+        Self { windows, ..Self::default() }
+    }
+
+    const fn duplicates(&self) -> bool {
+        self.windows.duplicates_monitor(!matches!(self.presentation, Presentation::Desktop))
+    }
+
     pub(super) fn reopen(&self, next: Presentation) -> bool {
         (self.presentation == Presentation::Exclusive) != (next == Presentation::Exclusive)
     }
@@ -53,7 +64,8 @@ impl DesktopMode {
 
     pub(super) fn prefer_dxgi(&mut self, presentation: Presentation, now: u64) -> bool {
         if self.presentation != presentation {
-            *self = Self { presentation, last_image: now, ..Self::default() };
+            *self = Self { presentation, last_image: now, ..Self::new(self.windows) };
+            self.fallback = self.duplicates();
         }
         #[cfg(test)]
         if self.needs_watch() && super::mode_test::refuse_wgc() {
@@ -65,7 +77,7 @@ impl DesktopMode {
     /// Do not oscillate between sources. A frozen exclusive session must
     /// not be selected again just because duplication also has a slow spell.
     pub(super) const fn starved(&mut self) -> bool {
-        if matches!(self.presentation, Presentation::Exclusive) {
+        if matches!(self.presentation, Presentation::Exclusive) || self.duplicates() {
             return !std::mem::replace(&mut self.fallback, true);
         }
         if !matches!(self.presentation, Presentation::Borderless) || self.probed {
@@ -87,7 +99,10 @@ impl DesktopMode {
         };
         self.refusals = self.refusals.saturating_add(1);
         self.retry_at = now.saturating_add(delay);
-        if !matches!(self.presentation, Presentation::Exclusive) {
+        // Each attempt interrupts WGC. Outside exclusive mode, settle for its
+        // border on an output that never accepts duplication.
+        let retry = self.duplicates() && self.refusals <= 3;
+        if !matches!(self.presentation, Presentation::Exclusive) && !retry {
             self.probed |= self.fallback;
             self.fallback = false;
         }
@@ -100,7 +115,7 @@ impl DesktopMode {
 
     pub(super) const fn lost(&mut self, now: u64) {
         self.retry_at = now.saturating_add(700);
-        if !matches!(self.presentation, Presentation::Exclusive) {
+        if !matches!(self.presentation, Presentation::Exclusive) && !self.duplicates() {
             self.probed |= self.fallback;
             self.fallback = false;
         }
@@ -448,6 +463,41 @@ mod tests {
         assert!(!mode.starved());
         assert!(!mode.prefer_dxgi(Desktop, 11_000));
         assert!(!mode.starved());
+    }
+
+    #[test]
+    fn windows_10_records_fullscreen_through_dxgi_and_the_desktop_through_wgc() {
+        use Presentation::{Borderless, Desktop, Exclusive};
+        for fullscreen in [Borderless, Exclusive] {
+            let mut mode = DesktopMode::new(WindowsBuild(19_045));
+            assert!(!mode.prefer_dxgi(Desktop, 0));
+            assert!(mode.prefer_dxgi(fullscreen, 180));
+            assert!(!mode.needs_watch());
+            // A still menu reopens the same source instead of bringing the border back.
+            assert!(!mode.starved());
+            assert!(mode.prefer_dxgi(fullscreen, 3_000));
+            mode.lost(4_000);
+            assert!(!mode.prefer_dxgi(fullscreen, 4_699));
+            assert!(mode.prefer_dxgi(fullscreen, 4_700));
+            assert!(!mode.prefer_dxgi(Desktop, 5_000));
+        }
+    }
+
+    #[test]
+    fn windows_10_borderless_settles_for_wgc_after_repeated_dxgi_refusals() {
+        use Presentation::{Borderless, Desktop};
+        let mut mode = DesktopMode::new(WindowsBuild(19_045));
+        let mut time = 0;
+        assert!(mode.prefer_dxgi(Borderless, time));
+        for delay in [450, 900, 1_800] {
+            mode.unavailable(time);
+            time += delay;
+            assert!(mode.prefer_dxgi(Borderless, time));
+        }
+        mode.unavailable(time);
+        assert!(!mode.prefer_dxgi(Borderless, time + 60_000));
+        assert!(!mode.prefer_dxgi(Desktop, time + 61_000));
+        assert!(mode.prefer_dxgi(Borderless, time + 62_000));
     }
 
     #[test]

@@ -1,11 +1,11 @@
 // Module: void-storage::process
 // Purpose: Bounded-timeout subprocess runner draining stdout concurrently to avoid pipe deadlocks.
-// Key items: run_command.
+// Key items: spawn, run_command, run_cancellable.
 // Notes: Reads stdout on a dedicated thread up to a hard 16 MiB cap, polls exit status against the timeout, and kills hung child processes.
 
 use std::{
     io::Read,
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
@@ -14,6 +14,13 @@ use std::{
 use crate::error::StorageError;
 
 pub(super) const MAX_STDOUT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Start a media tool that never outlives this process.
+pub fn spawn(cmd: &mut Command) -> Result<Child, StorageError> {
+    let child = cmd.spawn()?;
+    void_platform_win::job::end_with_parent(&child);
+    Ok(child)
+}
 
 pub fn run_command(cmd: &mut Command, timeout: Duration) -> Result<Vec<u8>, StorageError> {
     run_cancellable(cmd, timeout, &AtomicBool::new(false))
@@ -28,7 +35,7 @@ pub fn run_cancellable(
     if stop.load(Ordering::Acquire) {
         return Err(StorageError::msg("Проверка отменена"));
     }
-    let mut child = cmd.stdout(Stdio::piped()).spawn()?;
+    let mut child = spawn(cmd.stdout(Stdio::piped()))?;
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();

@@ -20,6 +20,10 @@ impl<D> Adapter<D> {
         };
         Self { device, name, hardware }
     }
+
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
 }
 
 pub(super) fn available<D>(

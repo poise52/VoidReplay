@@ -431,6 +431,7 @@ mod imp {
         capture: IAudioCaptureClient,
         client: IAudioClient,
         ready: OwnedHandle,
+        optional: bool,
         window: PcmAlignmentWindow,
         resampler: SwrResampler,
         scratch: Vec<u8>,
@@ -576,6 +577,7 @@ mod imp {
             let scratch = vec![0_u8; usize::try_from(capacity).unwrap_or(0).saturating_mul(stride)];
             Ok(Self {
                 ready,
+                optional: optional(index, pid),
                 client,
                 capture,
                 window: PcmAlignmentWindow::new(),
@@ -842,7 +844,7 @@ mod imp {
         }
         let mut mic = Vec::new();
         let mut mix = Vec::new();
-        while let Ok(crate::CaptureMsg::Packet(pkt)) = rx.try_recv() {
+        while let Ok(void_core::CaptureMsg::Packet(pkt)) = rx.try_recv() {
             let track = if pkt.track == TrackId::Mic { &mut mic } else { &mut mix };
             track.push((pkt.pts_us, pkt.duration_us));
         }
@@ -851,9 +853,21 @@ mod imp {
         Ok(())
     }
 
-    fn mic_lost(sink: &WorkerSink, error: &PlatformError) {
-        sink.emit_event(CaptureEvent::Log(format!("Микрофон отключён · {error}")));
-        sink.emit_event(CaptureEvent::MicrophoneLost);
+    /// Capture survives without this input. Windows 10 may refuse the sound of
+    /// a single process. Never replace it with the whole system mix: that could
+    /// put someone else's conversation into the clip.
+    const fn optional(index: usize, pid: u32) -> bool {
+        index == 1 || pid != 0
+    }
+
+    fn lost(sink: &WorkerSink, channel: usize, error: &PlatformError) {
+        let name = match channel {
+            0 => "Звук игры",
+            1 => "Микрофон",
+            _ => "Голосовой чат",
+        };
+        sink.emit_event(CaptureEvent::Log(format!("{name} отключён · {error}")));
+        sink.emit_event(CaptureEvent::AudioLost { channel });
     }
 
     fn service_input(
@@ -899,13 +913,12 @@ mod imp {
             events.clear();
             for slot in &mut *sources {
                 let Some(src) = slot else { continue };
-                let mic = src.index == 1;
-                let suspend = standby || (mic && mic_muted.load(Ordering::Acquire));
+                let suspend = standby || (src.index == 1 && mic_muted.load(Ordering::Acquire));
                 if let Err(e) = service_input(src, sink, suspend, stopping) {
-                    if !mic {
+                    if !src.optional {
                         return Err(e);
                     }
-                    mic_lost(sink, &e);
+                    lost(sink, src.index, &e);
                     *slot = None;
                 } else if src.running {
                     events.push(src.ready.0);
@@ -956,6 +969,10 @@ mod imp {
                 }
                 return Ok(());
             }
+            if events.is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                continue;
+            }
             // SAFETY: waits on live event handles owned by `sources` for up to 15ms.
             if unsafe { WaitForMultipleObjects(&events, false, 15) } == WAIT_FAILED {
                 return Err(PlatformError::msg("Сбой ожидания пакетов WASAPI"));
@@ -976,25 +993,27 @@ mod imp {
             return Ok(());
         }
 
-        let mut sources: [Option<AudioSource>; 3] = [None, None, None];
-        let main_label = if pid != 0 { "Звук игры" } else { "Звук Windows" };
-        let main_src = AudioSource::init(sink, 0, pid, "", settings.volumes[0])
-            .map_err(|e| PlatformError::msg(format!("{main_label}. {e}")))?;
-        sources[0] = Some(main_src);
-
-        if settings.mic_enabled() {
-            match AudioSource::init(sink, 1, 0, &settings.mic, settings.volumes[1]) {
-                Ok(mut mic) => {
-                    mic.voice = Voice::new(settings.mic_processing());
-                    sources[1] = Some(mic);
+        let open = |channel: usize, pid: u32, mic: &str| {
+            let volume = settings.volumes.get(channel).copied().unwrap_or(100);
+            match AudioSource::init(sink, channel, pid, mic, volume) {
+                Ok(src) => Ok(Some(src)),
+                Err(_) if sink.is_stopped() => Ok(None),
+                Err(e) if optional(channel, pid) => {
+                    lost(sink, channel, &e);
+                    Ok(None)
                 }
-                Err(e) => mic_lost(sink, &e),
+                Err(e) => Err(PlatformError::msg(format!("Звук Windows. {e}"))),
             }
+        };
+        let mut sources = [open(0, pid, "")?, None, None];
+        if settings.mic_enabled() {
+            sources[1] = open(1, 0, &settings.mic)?.map(|mut mic| {
+                mic.voice = Voice::new(settings.mic_processing());
+                mic
+            });
         }
         if settings.chat != 0 {
-            let chat_src = AudioSource::init(sink, 2, settings.chat, "", settings.volumes[2])
-                .map_err(|e| PlatformError::msg(format!("Голосовой чат. {e}")))?;
-            sources[2] = Some(chat_src);
+            sources[2] = open(2, settings.chat, "")?;
         }
 
         let mut encoders: [Option<AacEncoder>; 4] = [None, None, None, None];
@@ -1018,7 +1037,8 @@ mod imp {
             if settings.mic_enabled() {
                 init_track(&mut encoders[2], TrackId::Mic, settings.bitrates[1])?;
             }
-            if sources[2].is_some() {
+            // The exporter waits for every configured track, even a silent one.
+            if settings.chat != 0 {
                 init_track(&mut encoders[3], TrackId::Chat, settings.bitrates[2])?;
             }
         }

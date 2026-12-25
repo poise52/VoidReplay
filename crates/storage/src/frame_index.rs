@@ -1,7 +1,8 @@
 //! Bounded presentation-time index for stepping and picking cut boundaries.
-use super::{INPUT_FORMATS, StorageError, process::run_command, tool};
+use super::{INPUT_FORMATS, StorageError, process::run_cancellable, tool};
 use std::{
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -16,9 +17,9 @@ struct Window {
 const LIMIT: usize = 2048;
 
 impl Window {
-    fn read(path: &Path, seek: Option<f64>) -> Result<Self, StorageError> {
-        let start = seek.map(|t| format!("{t:.6}")).unwrap_or_default();
-        let data = run_command(
+    fn read(path: &Path, seek: Option<f64>, stop: &AtomicBool) -> Result<Self, StorageError> {
+        let start = seek.map_or_else(String::new, |t| format!("{t:.6}"));
+        let data = run_cancellable(
             tool("ffprobe")?
                 .args([
                     "-v",
@@ -38,6 +39,7 @@ impl Window {
                 ])
                 .arg(path),
             Duration::from_secs(3),
+            stop,
         )?;
         let info: serde_json::Value = serde_json::from_slice(&data)?;
         let seconds =
@@ -100,19 +102,24 @@ impl FrameIndex {
     }
 
     /// A delta of zero selects the image visible at a paused clock position.
-    pub fn resolve(&mut self, pos: f64, delta: i32) -> Result<f64, StorageError> {
+    pub fn resolve(
+        &mut self,
+        pos: f64,
+        delta: i32,
+        stop: &AtomicBool,
+    ) -> Result<f64, StorageError> {
         if !pos.is_finite() || pos < 0. {
             return Err(StorageError::msg("Недопустимое время кадра"));
         }
         if self.window.times.is_empty() {
-            self.window = Window::read(&self.path, None)?;
+            self.window = Window::read(&self.path, None, stop)?;
         }
         if let Some(t) = self.window.target(pos, delta) {
             return Ok(t);
         }
         // Read from a previous keyframe, including enough predecessors for a burst.
         let begin = (pos > 3.).then_some(pos - 3. + self.window.origin);
-        self.window = Window::read(&self.path, begin)?;
+        self.window = Window::read(&self.path, begin, stop)?;
         self.window
             .target(pos, delta)
             .ok_or_else(|| StorageError::msg("Не удалось определить время кадра"))

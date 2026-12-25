@@ -135,6 +135,7 @@ pub struct UiState {
     pub live: Option<Settings>,
     pub sources: Vec<Source>,
     pub mics: Vec<MicDevice>,
+    pub windows: void_core::WindowsBuild,
     pub mic_test: Option<void_core::microphone::MicTestStatus>,
     /// Candidate encoders. Successful initialization is reported separately in status.
     pub encoders: Vec<Encoder>,
@@ -197,6 +198,7 @@ pub struct VoidUi {
     gallery_index: views::gallery::GalleryIndex,
     storage_panel: views::gallery::StoragePanel,
     reduced_effects: bool,
+    windows: void_core::WindowsBuild,
     pub(crate) confirm_exit: bool,
     pub(crate) overlay_layout: OverlayLayout,
     overlay_drag: Option<views::overlay::Drag>,
@@ -240,6 +242,7 @@ impl VoidUi {
             gallery_index: views::gallery::GalleryIndex::default(),
             storage_panel: views::gallery::StoragePanel::default(),
             reduced_effects: false,
+            windows: void_core::WindowsBuild::default(),
             confirm_exit: false,
             overlay_layout: OverlayLayout::default(),
             overlay_drag: None,
@@ -294,6 +297,7 @@ impl VoidUi {
         }
 
         self.reduced_effects = state.settings.potato;
+        self.windows = state.windows;
         if self.tab != Tab::Gallery || (state.overlay && !self.overlay_page) {
             self.storage_panel.close(&mut commands);
         }
@@ -812,6 +816,7 @@ mod tests {
                     hwnd: 1,
                 },
             ],
+            windows: void_core::WindowsBuild::default(),
             encoders: Encoder::ALL.to_vec(),
             mics: vec![MicDevice { id: "mic-1".into(), name: "Maono".into() }],
             mic_test: None,

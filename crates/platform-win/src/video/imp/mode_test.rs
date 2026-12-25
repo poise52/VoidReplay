@@ -1,8 +1,8 @@
 //! Opt-in GPU test. No files, audio, hooks, user configuration or display changes.
 //! Simulate the fullscreen predicate, never the source APIs or encoder.
 use super::{Arc, CaptureEvent, Ordering, Settings, WorkerSink, monitor::Presentation, run_with};
-use crate::capture::CaptureMsg;
 use std::time::{Duration, Instant};
+use void_core::CaptureMsg;
 
 thread_local! {
     static OLD_WIDTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

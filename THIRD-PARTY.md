@@ -1,6 +1,6 @@
 # Сторонние компоненты VOID//REPLAY
 
-## Сборка в Windows 11 x64
+## Сборка в Windows 10 2004+ и Windows 11 x64
 
 Понадобятся Rust с целевой платформой `x86_64-pc-windows-msvc`, Cargo, Visual Studio Build Tools с компонентами C++ x64, Windows SDK и комплект библиотек VC Redist. Для генерации привязок FFmpeg установите LLVM с libclang.dll. Интерфейс работает на egui, eframe и wgpu.
 

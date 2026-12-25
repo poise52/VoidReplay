@@ -6,7 +6,7 @@
     .\tests\integration.ps1 -Bin .\dist -ResizeWindow -Encoder amf
     .\tests\integration.ps1 -Bin .\dist -SoakMinutes 30 -OutputRoot D:\VoidTests
 
-    Требуются Windows 11, выбранный H.264-кодировщик, устройство вывода звука, Python 3.10+,
+    Требуются Windows 10 сборки 19041+ или Windows 11, выбранный H.264-кодировщик, устройство вывода звука, Python 3.10+,
     MSVC x64 и Windows SDK. Не сворачивайте тестовое окно. Оно воспроизводит
     негромкие импульсы. При -Stress вместе с -SoakMinutes запись Session идёт
     всё время. При 20 Мбит/с за 30 минут нужно около 5 ГБ.

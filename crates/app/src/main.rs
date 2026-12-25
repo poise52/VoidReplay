@@ -10,7 +10,7 @@ mod ui;
 use std::{io::Write, path::PathBuf, sync::OnceLock, time::Duration};
 
 use anyhow::{Context, Result, bail, ensure};
-use void_core::{Budget, CaptureCommand, Encoder, Settings, Source, US};
+use void_core::{Budget, CaptureCommand, Encoder, Settings, Source, US, locale::Language};
 use void_engine::{Session, Status, Update};
 use void_platform_win as win;
 
@@ -27,14 +27,24 @@ pub(crate) fn default_output_dir() -> String {
     dirs::video_dir().unwrap_or_else(data_dir).join("VoidReplay").to_string_lossy().into_owned()
 }
 
+fn log_path() -> PathBuf {
+    data_dir().join("void.log")
+}
+
 pub(crate) fn log(text: &str) {
-    let dir = data_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut file) =
-        std::fs::OpenOptions::new().create(true).append(true).open(dir.join("void.log"))
-    {
+    let _ = std::fs::create_dir_all(data_dir());
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log_path()) {
         let _ = writeln!(file, "{} {text}", chrono::Local::now().format("%F %T%.3f"));
     }
+}
+
+/// Without this window a failed start of a GUI program looks like nothing happened.
+pub(crate) fn report_failure(language: Language, title: &str, reason: &str) {
+    win::desktop::report_failure(language, &failure_text(title, reason));
+}
+
+fn failure_text(title: &str, reason: &str) -> String {
+    format!("{title}\n\n{reason}\n\nПодробности в журнале {}", log_path().display())
 }
 
 pub(crate) fn fixture(pid: u32) -> Result<Source> {
@@ -114,8 +124,14 @@ fn self_test(args: &[String]) -> Result<()> {
     settings.validate(&src, |_| false)?;
 
     let (rtx, results) = crossbeam_channel::bounded(128);
-    let mut session =
-        Session::start(settings, src, CaptureCommand::Replay, rtx.clone(), Budget::default());
+    let mut session = Session::start(
+        win::WindowsCapture,
+        settings,
+        src,
+        CaptureCommand::Replay,
+        rtx.clone(),
+        Budget::default(),
+    );
     let start = win::now();
     let mut done = 0_usize;
     let mut status = Status::default();
@@ -285,6 +301,7 @@ fn main() {
         if !test || TEST_DATA.get().is_some() {
             log(&format!("Ошибка запуска: {err:#}"));
         }
+        ui::report_start(&args, &err);
         std::process::exit(1);
     }
 }
@@ -292,6 +309,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failure_text_keeps_the_reason_and_the_log_path_in_every_language() {
+        let text = failure_text("Панель VOID не открылась.", "Панель не ответила за 12 секунд.");
+        for (code, _) in Language::OPTIONS {
+            let shown = Language::from_code(code).text(&text).into_owned();
+            assert!(shown.contains("void.log") && shown.contains("VOID"), "{shown}");
+            let translated = !shown.contains(|c: char| matches!(c, 'А'..='я'));
+            assert_eq!(translated, code != "ru", "{shown}");
+        }
+    }
 
     #[test]
     fn fixture_preserves_old_arguments_and_rejects_silent_fallback() -> Result<()> {

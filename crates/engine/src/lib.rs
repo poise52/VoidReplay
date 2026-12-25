@@ -1,5 +1,5 @@
 // Module: void-engine
-// Purpose: Capture session orchestrator tying platform-win video/audio workers, replay ring buffer, request lifecycle, and storage export jobs together.
+// Purpose: Capture session orchestrator tying a void_core::Capture implementation, replay ring buffer, request lifecycle, and storage export jobs together.
 // Key items: Status, Update, Session, Session::start, Session::send, Session::stop.
 // Notes: Uses bounded channels, RAII JobGuard/Drop shutdown, single shared packet ownership between replay and normal recording, and emits UI status/log updates safely without unsafe code.
 
@@ -17,13 +17,9 @@ use std::{
 use crossbeam_channel::{Receiver, Sender, bounded, select};
 use serde::Serialize;
 use void_core::{
-    Budget, CaptureCommand, CaptureEvent, LIMIT, Packet, Request, Settings, Source, Track, TrackId,
-    US, WindowHandle, encoder_reserve, trim_history,
-};
-use void_platform_win::{
-    CaptureMsg,
-    capture::{idle_ms, spawn_audio_session, spawn_video_controlled},
-    now,
+    Budget, Capture, CaptureCommand, CaptureEvent, CaptureJob, CaptureMsg, Packet, Request,
+    STALL_SECONDS, Settings, Source, Track, TrackId, US, WindowHandle, encoder_reserve,
+    trim_history,
 };
 use void_storage::{Job, Results, WriteCommand};
 
@@ -85,6 +81,8 @@ pub struct Status {
     pub peaks: [i32; 3],
     #[serde(default)]
     pub mic_lost: bool,
+    #[serde(default)]
+    pub game_lost: bool,
     pub drops: i32,
     #[serde(default)]
     pub resize_drops: i32,
@@ -115,6 +113,7 @@ pub struct Session {
 impl Session {
     #[must_use]
     pub fn start(
+        capture: impl Capture + 'static,
         settings: Settings,
         source: Source,
         initial: CaptureCommand,
@@ -123,7 +122,8 @@ impl Session {
     ) -> Self {
         let (tx, cmd_rx) = bounded(64);
         let (update_tx, update_rx) = bounded(UPDATE_CAPACITY);
-        let controller = Controller::new(settings, &source, update_tx.clone(), out, budget, now());
+        let controller =
+            Controller::new(Box::new(capture), settings, &source, update_tx.clone(), out, budget);
         let diagnostic_idle = Arc::clone(&controller.clock.diagnostic_idle);
         let mic_muted = Arc::new(AtomicBool::new(false));
         let mute_control = Arc::clone(&mic_muted);
@@ -164,6 +164,14 @@ impl Drop for Session {
     }
 }
 
+/// Queued packets share their payloads with the replay ring.
+fn writer_capacity(fps: i32, tracks: usize) -> usize {
+    // 48 kHz audio in blocks of 1024 samples.
+    const AAC_PER_SECOND: usize = 47;
+    let video = usize::try_from(fps).unwrap_or(120);
+    (video + tracks.saturating_sub(1) * AAC_PER_SECOND) * STALL_SECONDS
+}
+
 enum Target {
     Window(String),
     Monitor(WindowHandle),
@@ -178,12 +186,13 @@ impl Target {
         }
     }
 
-    fn label(&self) -> String {
+    fn label(&self, capture: &dyn Capture) -> String {
         match self {
             Self::Window(exe) if exe.is_empty() => "Приложение".into(),
             Self::Window(exe) => exe.clone(),
-            Self::Monitor(handle) => void_platform_win::foreground::application(*handle)
-                .unwrap_or_else(|| "Рабочий стол".into()),
+            Self::Monitor(handle) => {
+                capture.application(*handle).unwrap_or_else(|| "Рабочий стол".into())
+            }
         }
     }
 }
@@ -257,6 +266,7 @@ impl ClipOrigin {
 }
 
 struct Controller {
+    capture: Box<dyn Capture>,
     clock: CaptureClock,
     cfg: Settings,
     target: Target,
@@ -324,7 +334,7 @@ impl Controller {
     }
 
     fn start_writer(&mut self) -> bool {
-        let (tx, rx) = bounded(768);
+        let (tx, rx) = bounded(writer_capacity(self.cfg.fps, self.tracks.len()));
         let job = self.job(self.recording_game.clone());
         let out = self.out.clone();
         if let Err(error) = thread::Builder::new().name("VOID record".into()).spawn(move || {
@@ -514,7 +524,7 @@ impl Controller {
             return;
         }
         let reserve = encoder_reserve(self.cfg.mbps);
-        if self.budget.used().saturating_add(reserve) > LIMIT {
+        if !self.budget.fits(reserve) {
             self.sweep();
         }
         if video_end == 0 || !self.ready() {
@@ -529,18 +539,19 @@ impl Controller {
             self.note("Сохраняются четыре клипа. Подождите завершения");
             return;
         }
-        if self.budget.used().saturating_add(reserve) > LIMIT {
+        if !self.budget.fits(reserve) {
             self.note("Недостаточно места в буфере для нового запроса");
             return;
         }
         // A request is immutable once accepted. Drain only samples that were
         // captured by the trigger time, including the delayed WASAPI packets.
         // Resolve at the hotkey, before audio drain/export or a focus change.
-        self.clip_origins.push_back(ClipOrigin { game: self.target.label(), history_only });
+        let game = self.target.label(&*self.capture);
+        self.clip_origins.push_back(ClipOrigin { game, history_only });
         self.requests.push_back(request);
         self.clip_cooldown = ClipCooldown::start(t, self.cfg.before);
         self.note("Сохраняю клип…");
-        let current = self.clock.at(now());
+        let current = self.clock.at(self.capture.now());
         self.publish_state(current);
         self.export(self.clock.audio_idle.load(Ordering::Acquire), current);
     }
@@ -559,10 +570,10 @@ impl Controller {
             let end = request.end_us.min(video_last);
             let mut list = request.packets(&self.ring, end);
             let marks = [end.saturating_sub(request.start_us)];
-            let origin = self
-                .clip_origins
-                .pop_front()
-                .unwrap_or_else(|| ClipOrigin { game: self.target.label(), history_only: true });
+            let origin = self.clip_origins.pop_front().unwrap_or_else(|| ClipOrigin {
+                game: self.target.label(&*self.capture),
+                history_only: true,
+            });
             let confirmation = origin.confirmation();
             let job = self.job(origin.game);
             let out = self.out.clone();
@@ -607,7 +618,7 @@ impl Controller {
                         self.cut = Some((t, false));
                     }
                 } else {
-                    self.recording_game = self.target.label();
+                    self.recording_game = self.target.label(&*self.capture);
                     self.rec_start = t;
                     self.written = 0;
                     self.status.recording = true;
@@ -638,14 +649,17 @@ impl Controller {
     }
 
     fn new(
+        capture: Box<dyn Capture>,
         settings: Settings,
         source: &Source,
         updates: Sender<Update>,
         out: Results,
         budget: Budget,
-        started: i64,
     ) -> Self {
+        budget.resize(settings.mbps, settings.before);
+        let started = capture.now();
         Self {
+            capture,
             clock: CaptureClock { started, ..CaptureClock::default() },
             cfg: settings,
             target: Target::from_source(source),
@@ -777,6 +791,24 @@ impl Controller {
         self.publish_state(t);
     }
 
+    fn audio_lost(&mut self, channel: usize) {
+        if let Some(peak) = self.status.peaks.get_mut(channel) {
+            *peak = 0;
+        }
+        let text = match channel {
+            0 => {
+                self.status.game_lost = true;
+                "Windows не отдала звук игры. Захват продолжается без него."
+            }
+            1 => {
+                self.status.mic_lost = true;
+                "Микрофон недоступен. Захват продолжается без голоса."
+            }
+            _ => "Голосовой чат недоступен. Захват продолжается без него.",
+        };
+        self.note(text);
+    }
+
     fn dropped(&mut self, count: i32, resize: bool) {
         self.status.drops = self.status.drops.saturating_add(count);
         if resize {
@@ -802,26 +834,16 @@ impl Controller {
         let (tx, rx) = bounded(1024);
         self.act(init, self.clock.started);
         let monitor = source.monitor;
-        let mut threads = vec![spawn_video_controlled(
-            source.clone(),
-            self.cfg.clone(),
-            tx.clone(),
-            Arc::clone(&stop),
-            self.budget.clone(),
-            Arc::clone(&self.clock.video_idle),
-        )];
-        if self.cfg.audio != "off" {
-            threads.push(spawn_audio_session(
-                source,
-                self.cfg.clone(),
-                tx.clone(),
-                Arc::clone(&stop),
-                self.budget.clone(),
-                Arc::clone(&self.clock.audio_idle),
-                Arc::clone(mic_muted),
-            ));
-        }
-        drop(tx);
+        let threads = self.capture.start(CaptureJob {
+            source,
+            settings: self.cfg.clone(),
+            tx,
+            stop: Arc::clone(&stop),
+            budget: self.budget.clone(),
+            video_idle: Arc::clone(&self.clock.video_idle),
+            audio_idle: Arc::clone(&self.clock.audio_idle),
+            mic_muted: Arc::clone(mic_muted),
+        });
 
         let mut ends = threads.len();
         let mut stopping = false;
@@ -850,14 +872,14 @@ impl Controller {
                         }
                         CaptureEvent::OverlayFilter(id) if monitor && id >= 0 => {
                             self.status.overlay_filter = id;
-                            self.publish_state(self.clock.at(now()));
+                            self.publish_state(self.clock.at(self.capture.now()));
                         }
                         CaptureEvent::EncoderSelected(encoder) => {
                             self.status.encoder = Some(encoder);
                             if self.cfg.encoder == void_core::Encoder::Auto && encoder == void_core::Encoder::Cpu {
                                 self.note("Аппаратный кодировщик недоступен. VOID использует процессор. Для снижения нагрузки включите Potato Mode.");
                             }
-                            self.publish_state(self.clock.at(now()));
+                            self.publish_state(self.clock.at(self.capture.now()));
                         }
                         CaptureEvent::VideoResize => self.dropped(1, true),
                         CaptureEvent::VideoDrops(count) => self.dropped(count, false),
@@ -866,11 +888,7 @@ impl Controller {
                                 *slot = percent;
                             }
                         }
-                        CaptureEvent::MicrophoneLost => {
-                            self.status.peaks[1] = 0;
-                            self.status.mic_lost = true;
-                            self.note("Микрофон недоступен. Захват продолжается без голоса.");
-                        }
+                        CaptureEvent::AudioLost { channel } => self.audio_lost(channel),
                         CaptureEvent::Log(text) => {
                             self.publish(Update::Log(text));
                         }
@@ -884,7 +902,7 @@ impl Controller {
                 },
                 recv(timer) -> _ => {
                     if !stopping {
-                        self.heartbeat(now(), idle_ms());
+                        self.heartbeat(self.capture.now(), self.capture.idle_ms());
                         stopping = !self.status.recording && !self.status.replay;
                     }
                 }
@@ -893,7 +911,7 @@ impl Controller {
                 stop.store(true, Ordering::Release);
             }
         }
-        self.export(true, self.clock.at(now()));
+        self.export(true, self.clock.at(self.capture.now()));
         self.close_writer();
         for handle in threads {
             let _ = handle.join();
@@ -902,8 +920,12 @@ impl Controller {
 }
 
 #[cfg(test)]
+mod scenarios;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use scenarios::Fake;
 
     fn replay() -> Controller {
         let source = Source {
@@ -916,12 +938,12 @@ mod tests {
             path: String::new(),
         };
         let mut ctl = Controller::new(
+            Box::new(Fake::silent(US)),
             Settings::default(),
             &source,
             bounded(16).0,
             bounded(1).0,
             Budget::default(),
-            US,
         );
         assert!(!ctl.act(CaptureCommand::Replay, US));
         ctl
@@ -949,6 +971,21 @@ mod tests {
         assert_eq!(label(false, 5 * US + 50_000), "Клип сохранён");
         assert_eq!(label(false, 9 * US), "Клип сохранён · до паузы");
         assert_eq!(label(true, 5 * US), "Клип сохранён · до паузы");
+    }
+
+    #[test]
+    fn losing_any_input_keeps_the_replay_running() {
+        let mut ctl = replay();
+        let (tx, rx) = bounded(16);
+        ctl.updates = tx;
+        ctl.status.peaks = [40; 3];
+        for channel in 0..3 {
+            ctl.audio_lost(channel);
+        }
+        assert!(ctl.status.replay && ctl.status.active);
+        assert!(ctl.status.game_lost && ctl.status.mic_lost);
+        assert_eq!(ctl.status.peaks, [0; 3]);
+        assert_eq!(rx.try_iter().filter(|u| matches!(u, Update::Info(_))).count(), 3);
     }
 
     #[test]
@@ -1110,11 +1147,37 @@ mod tests {
             exe: String::new(),
             path: String::new(),
         };
-        assert_eq!(Target::from_source(&source).label(), "Приложение");
+        let capture = Fake::silent(0);
+        assert_eq!(Target::from_source(&source).label(&capture), "Приложение");
         source.exe = "editor.exe".into();
-        assert_eq!(Target::from_source(&source).label(), "editor.exe");
+        assert_eq!(Target::from_source(&source).label(&capture), "editor.exe");
         source.monitor = true;
+        assert_eq!(Target::from_source(&source).label(&capture), "Рабочий стол");
         assert!(matches!(Target::from_source(&source), Target::Monitor(WindowHandle(1))));
+    }
+
+    #[test]
+    fn recording_survives_a_stalled_disk() {
+        for fps in [30, 60, 120] {
+            let mut ctl = replay();
+            let audio = [TrackId::Mix, TrackId::Game, TrackId::Mic, TrackId::Chat];
+            let (tx, rx) = bounded(writer_capacity(fps, audio.len() + 1));
+            ctl.writer = Some(tx);
+            ctl.running_from = Some(0);
+            ctl.status.recording = true;
+            for n in 0..i64::from(fps) * 29 {
+                ctl.write(&sample(TrackId::Video, n * US / i64::from(fps), n == 0));
+            }
+            for n in 0..29 * 48_000 / 1024 {
+                for track in audio {
+                    ctl.write(&sample(track, n * 1024 * US / 48_000, true));
+                }
+            }
+            assert!(ctl.status.recording && ctl.writer.is_some(), "{fps} fps");
+            drop(rx);
+            ctl.write(&sample(TrackId::Video, 30 * US, false));
+            assert!(!ctl.status.recording && ctl.writer.is_none());
+        }
     }
 
     #[test]

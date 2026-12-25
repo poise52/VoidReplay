@@ -2,6 +2,7 @@
 //! window region. Each non-activating popup therefore covers just one panel.
 //! The egui viewport above it handles all input and draws the entire UI.
 //! If acrylic is unavailable, the viewport's own translucent paint remains.
+//! Builds without the attribute never get a popup, so nothing retries them.
 use super::{
     BOOL, ClientToScreen, CreateWindowExW, DWMWA_SYSTEMBACKDROP_TYPE, DestroyWindow,
     DwmSetWindowAttribute, GetModuleHandleW, GetWindowDisplayAffinity, HDC, HOST_CLASS, HRGN,
@@ -240,6 +241,9 @@ impl Layout {
 }
 
 pub(super) fn update(overlay: HWND, rects: &[[i32; 5]]) {
+    if !crate::system::windows_build().system_backdrop() {
+        return;
+    }
     LAYOUT.with(|cell| {
         let Ok(mut state) = cell.try_borrow_mut() else { return };
         if rects.is_empty() || state.as_ref().is_some_and(|s| s.overlay != overlay) {

@@ -23,6 +23,16 @@ pub enum InputSampleFormat {
     F32,
 }
 
+impl InputSampleFormat {
+    const fn bytes(self) -> usize {
+        match self {
+            Self::S16 => 2,
+            Self::Packed24 => 3,
+            Self::S32 | Self::F32 => 4,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct EncodedAudioPacket<'a> {
     pub track: TrackId,
@@ -36,9 +46,15 @@ pub struct SwrResampler {
     swr: Option<NonNull<sys::SwrContext>>,
     input_rate: i32,
     channels: usize,
+    frame_bytes: usize,
     packed24: bool,
     unpacked: Vec<i32>,
     converted: Vec<StereoFrame>,
+}
+
+/// FFmpeg reads the declared number of frames without knowing the buffer size.
+fn holds(raw: &[u8], frames: usize, frame_bytes: usize) -> bool {
+    frames.checked_mul(frame_bytes).is_some_and(|bytes| bytes <= raw.len())
 }
 
 impl SwrResampler {
@@ -108,6 +124,7 @@ impl SwrResampler {
             swr: Some(swr),
             input_rate: sample_rate,
             channels,
+            frame_bytes: channels * format.bytes(),
             packed24: matches!(format, InputSampleFormat::Packed24),
             unpacked: if matches!(format, InputSampleFormat::Packed24) {
                 vec![0_i32; capacity_frames.saturating_mul(channels)]
@@ -174,6 +191,9 @@ impl SwrResampler {
         let Some(swr) = self.swr else {
             return Ok(&[]);
         };
+        if !holds(raw, frames, self.frame_bytes) {
+            return Err(MediaError::InvalidConfig("Аудиоблок короче заявленной длины"));
+        }
         let input_ptr: *const u8 = if self.packed24 {
             let count = frames.saturating_mul(self.channels);
             if self.unpacked.len() < count {
@@ -436,5 +456,29 @@ impl Drop for AacEncoder {
             // SAFETY: uniquely owned `AVCodecContext`.
             unsafe { sys::avcodec_free_context(&raw mut raw) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resampler_never_reads_past_a_short_block() {
+        for (format, stereo) in [
+            (InputSampleFormat::S16, 4),
+            (InputSampleFormat::Packed24, 6),
+            (InputSampleFormat::S32, 8),
+            (InputSampleFormat::F32, 8),
+        ] {
+            let frame = 2 * format.bytes();
+            assert_eq!(frame, stereo);
+            let raw = vec![0; 480 * frame];
+            assert!(holds(&raw, 480, frame));
+            assert!(!holds(&raw, 481, frame));
+            assert!(!holds(&raw, usize::MAX, frame));
+        }
+        assert!(holds(&[], 0, 8));
+        assert!(!holds(&[], 1, 8));
     }
 }

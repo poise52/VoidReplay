@@ -2,7 +2,7 @@
 
 # VOID // REPLAY
 
-在 Windows 11 x64 上按一下快捷键即可保存刚才的精彩瞬间，也可以录下整场比赛。VOID 在系统托盘中运行。通过游戏内叠加层即可选择游戏、调节声音并回看片段。
+在 Windows 10 2004+ 或 Windows 11 x64 上按一下快捷键即可保存刚才的精彩瞬间，也可以录下整场比赛。VOID 在系统托盘中运行。通过游戏内叠加层即可选择游戏、调节声音并回看片段。
 
 **[安装程序 0.21.0](https://github.com/kiora12/VoidReplay/releases/download/v0.21.0/VoidReplay-0.21.0-Setup-x64.msi)** · **[便携版 ZIP](https://github.com/kiora12/VoidReplay/releases/download/v0.21.0/VoidReplay-0.21.0-win64.zip)** · [最新版本](https://github.com/kiora12/VoidReplay/releases/latest) · [所有版本](https://github.com/kiora12/VoidReplay/blob/main/.github/versions.md)
 
@@ -45,6 +45,15 @@ VOID 会验证更新清单签名和软件包校验值。安装程序和 EXE 没�
 
 在独占全屏模式下，打开叠加层可能导致短暂卡帧。直接使用片段快捷键即可避免切换显示模式。
 
+## Windows 10
+
+需要 x64 版 Windows 10 2004（内部版本 19041）或更高版本。在更旧的版本上，VOID 会显示提示并退出。运行 `winver` 可查看内部版本号。
+
+- **捕获边框。** 录制游戏窗口时，Windows 会在窗口周围显示黄色边框。Windows 10 无法关闭该边框，因为相关设置从内部版本 20348 才开始提供。要录制没有边框的全屏游戏，请选择显示器，VOID 会改用 DXGI Desktop Duplication。桌面通过 Windows Graphics Capture 录制，会显示边框。DXGI 捕获不包含由 Windows 绘制的鼠标指针，游戏自身绘制的光标会保留在片段中。
+- **模糊效果。** 叠加层小组件不使用系统模糊，只显示普通的半透明背景。22H2（内部版本 22621）之前的 Windows 11 也是如此。
+- **游戏声音。** 对于单独录制某个应用的声音，Microsoft 官方标明的最低内部版本为 20348。在 Windows 10 2004 及更高版本上通常可以使用。如果 Windows 未提供游戏声音，录制会在没有该声音的情况下继续，VOID 会显示警告。VOID 不会自动切换到系统声音，以免把无关的谈话录入片段。您可以手动选择「全部系统声音」。
+- **面板与日志。** 如果面板无法通过显卡打开，VOID 会尝试一次软件渲染。如果仍然失败，会弹出窗口显示原因和日志路径 `%LOCALAPPDATA%\VoidReplay\void.log`。启动时，日志会记录 Windows 内部版本、显卡和所选渲染方式。如果 Windows 无法在捕获中隐藏 VOID 窗口，录制显示器期间面板会关闭。
+
 ## 帮助与开发
 
 [TESTS](../TESTS.md) · [THIRD-PARTY](../THIRD-PARTY.md) · [VERSIONING](../VERSIONING.md)
@@ -55,7 +64,7 @@ VOID 会验证更新清单签名和软件包校验值。安装程序和 EXE 没�
 
 > 以下详细指南由[俄语原文](ru.md)机器翻译而来。
 
-适用于 Windows 11 x64 的游戏录制和即时回放。打开「捕获」，选择游戏，开启「即时回放」，按 **PgDn** 保存片段。默认按 **Ctrl+Alt+V** 打开叠加层，按 **F9** 开始或停止录制。在「快捷键」中查看当前按键。
+适用于 Windows 10 2004+ 和 Windows 11 x64 的游戏录制和即时回放。打开「捕获」，选择游戏，开启「即时回放」，按 **PgDn** 保存片段。默认按 **Ctrl+Alt+V** 打开叠加层，按 **F9** 开始或停止录制。在「快捷键」中查看当前按键。
 
 ## 更新
 
@@ -214,7 +223,7 @@ VOID 会验证更新清单签名和软件包校验值。安装程序和 EXE 没�
 
 包含键盘设置,自动启动和录音文件   的全部六个VOID部分。打开六方针来调整参数,打开   色来塑造插件。主界面仍在系统托盘中。
 
-VOID 是 Windows 11 x64 原生应用，基础为来自 Telegram 的 VoidReplay 0.1.5 归档及 fix2 补丁。0.1.7 的面板和小组件已使用 egui 0.38.1 与 eframe 0.38.1 重绘。图形通过 DirectX 12 上的 wgpu 和 DirectComposition 渲染。应用不使用 HTML、JavaScript、WebView2 或浏览器进程。
+VOID 是 Windows 10 2004+ 和 Windows 11 x64 原生应用，基础为来自 Telegram 的 VoidReplay 0.1.5 归档及 fix2 补丁。0.1.7 的面板和小组件已使用 egui 0.38.1 与 eframe 0.38.1 重绘。图形通过 DirectX 12 上的 wgpu 和 DirectComposition 渲染。应用不使用 HTML、JavaScript、WebView2 或浏览器进程。
 
 ## 快速上手
 
@@ -239,7 +248,7 @@ VOID 是 Windows 11 x64 原生应用，基础为来自 Telegram 的 VoidReplay 0
 - 设置 → 外观。启动在 Windows 中输入时的三级 VOID   ,以添加当前用户的标签。起初,自动启动已关闭。为了自动记录选定的游戏, " 视频 " 有单独的设置。
 - 手动更新移动版本。将 `VoidReplay-X.Y.Z-x64` 解压到旧目录旁，从托盘退出旧版，启动新版。在第一次启动时,它将现有的自动启动标签转移到自己身上。关闭的自动启动将保持关闭。启动旧版不会将快捷方式改回旧路径。如果您更改文件   的位置或名称,请通过   启动   在新的位置开机。
 - 图库 → 修改文件 " 或视频 → 记录文件 " → 修改。选择根目录。在VOID中,它会创建或重复使用应用文件   ,例如 deadlock。为了抓住窗口,取名从进程中,对监控器而言,取名从命令时的活跃应用。如果无法确定应用程序,则使用"工作表"。这种新方法将适用于下一次会议。旧的录像都没有消失。画廊可以阅读任何名字的视频,包括NVIDIA App录音。在普通的文件   中,检查三层次的底层,在磁盘根上是一个。隐藏的文件   ,系统文件   和相关文件   被错过。对于一个深入的收藏,请直接指向其文件   。
-- 设置 → 视频 → 捕获边框。在每次发射时,VOID会要求无黄框的抓获。如果 Windows 已经留下了一个框,请按"允许",确认系统请求出现后,然后重新启动。
+- 设置 → 视频 → 捕获边框。在每次发射时,VOID会要求无黄框的抓获。如果 Windows 已经留下了一个框,请按"允许",确认系统请求出现后,然后重新启动。在 Windows 10 上[无法关闭边框](#windows-10)。
 
 ## 观看片段
 
@@ -295,7 +304,7 @@ VOID 处理所选目录及其直接子目录内已完成的 VOID 视频。请预
 
 ## 从源代码构建
 
-需要 Rust 稳定版 `x86_64-pc-windows-msvc`、含 C++ x64 和 Windows SDK 的 Visual Studio Build Tools、VC Redist 及含 libclang.dll 的 LLVM。构建使用 `Cargo.lock`。在源码根目录下打开 PowerShell 并执行以下命令。
+需要带有 `x86_64-pc-windows-msvc` 目标的 rustup、含 C++ x64 和 Windows SDK 的 Visual Studio Build Tools、VC Redist 及含 libclang.dll 的 LLVM。构建使用 `Cargo.lock`，Rust 版本由 `rust-toolchain.toml` 固定。在源码根目录下打开 PowerShell 并执行以下命令。
 
 ```powershell
 $env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'

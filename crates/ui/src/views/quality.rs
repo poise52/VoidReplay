@@ -167,6 +167,11 @@ fn per_hour(cfg: &Settings) -> String {
     format!("{},{} ГБ/ч", tenths / 10, tenths % 10)
 }
 
+fn buffer_size(cfg: &Settings) -> String {
+    let bytes = void_core::history_bytes(cfg.mbps, cfg.before);
+    format!("Буфер повтора · {} ОЗУ", format_bytes(bytes as u64))
+}
+
 fn modes(ui: &mut Ui, c: Colors, cfg: &mut Settings) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -361,36 +366,17 @@ fn advanced(ui: &mut Ui, state: &UiState, c: Colors, cfg: &mut Settings, changed
         });
 }
 
-pub fn render(ui: &mut Ui, state: &UiState, commands: &mut Vec<UiCommand>) {
-    let mut cfg = state.settings.clone();
-    let c = theme::colors(&cfg.theme, &cfg.accent);
-    let mut changed = modes(ui, c, &mut cfg);
-    advanced(ui, state, c, &mut cfg, &mut changed);
-    ui.add_space(6.);
-    changed |= super::games::render(ui, state, c, &mut cfg, commands);
-    changed |= format_choice(ui, c, &mut cfg);
-    ui.add_space(8.);
-    title(ui, "Мгновенный повтор");
-    card(ui, c, |ui| {
-        row(
-            ui,
-            ui.available_width() * 0.55,
-            |ui| {
-                ui.label(RichText::new(tr(ui, "Длительность клипа")).monospace());
-            },
-            |ui| {
-                changed |= range(ui, c, &mut cfg.before, 1..=90, " с", 61.);
-            },
-        );
-    });
-    hint(
-        ui,
-        c,
-        "При долгом простое повтор ждёт активности и продолжает работу автоматически. Для следующего клипа нужно до 3 секунд нового видео.",
-    );
-    ui.add_space(8.);
+fn capture_border(ui: &mut Ui, c: Colors, state: &UiState, commands: &mut Vec<UiCommand>) {
     title(ui, "Рамка захвата");
     card(ui, c, |ui| {
+        if !state.windows.borderless_capture() {
+            hint(
+                ui,
+                c,
+                "Эта версия Windows показывает жёлтую рамку при записи окна и рабочего стола. Чтобы записать полноэкранную игру без рамки, выберите монитор.",
+            );
+            return;
+        }
         row(
             ui,
             128.,
@@ -413,6 +399,38 @@ pub fn render(ui: &mut Ui, state: &UiState, commands: &mut Vec<UiCommand>) {
             },
         );
     });
+}
+
+pub fn render(ui: &mut Ui, state: &UiState, commands: &mut Vec<UiCommand>) {
+    let mut cfg = state.settings.clone();
+    let c = theme::colors(&cfg.theme, &cfg.accent);
+    let mut changed = modes(ui, c, &mut cfg);
+    advanced(ui, state, c, &mut cfg, &mut changed);
+    ui.add_space(6.);
+    changed |= super::games::render(ui, state, c, &mut cfg, commands);
+    changed |= format_choice(ui, c, &mut cfg);
+    ui.add_space(8.);
+    title(ui, "Мгновенный повтор");
+    card(ui, c, |ui| {
+        row(
+            ui,
+            ui.available_width() * 0.55,
+            |ui| {
+                ui.label(RichText::new(tr(ui, "Длительность клипа")).monospace());
+            },
+            |ui| {
+                changed |= range(ui, c, &mut cfg.before, 1..=90, " с", 61.);
+            },
+        );
+        hint(ui, c, &buffer_size(&cfg.effective_capture()));
+    });
+    hint(
+        ui,
+        c,
+        "При долгом простое повтор ждёт активности и продолжает работу автоматически. Для следующего клипа нужно до 3 секунд нового видео.",
+    );
+    ui.add_space(8.);
+    capture_border(ui, c, state, commands);
     ui.add_space(8.);
     title(ui, "Папка записей");
     card(ui, c, |ui| {
@@ -554,5 +572,6 @@ mod tests {
         assert_eq!(per_hour(&cfg), "9,1 ГБ/ч");
         cfg.audio = "off".into();
         assert_eq!(per_hour(&cfg), "9,0 ГБ/ч");
+        assert_eq!(buffer_size(&cfg), "Буфер повтора · 83.9 МБ ОЗУ");
     }
 }

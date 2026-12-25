@@ -475,7 +475,7 @@ impl Check {
 struct AudioProbe {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
-    rx: crossbeam_channel::Receiver<win::CaptureMsg>,
+    rx: crossbeam_channel::Receiver<void_core::CaptureMsg>,
     file: File,
     peak: i32,
 }
@@ -494,20 +494,34 @@ impl AudioProbe {
         };
         let (tx, rx) = crossbeam_channel::bounded(256);
         let stop = Arc::new(AtomicBool::new(false));
-        let worker =
-            win::spawn_audio(src, Settings::default(), tx, Arc::clone(&stop), Budget::default());
+        let worker = win::spawn_audio(void_core::CaptureJob {
+            source: src,
+            settings: Settings::default(),
+            tx,
+            stop: Arc::clone(&stop),
+            budget: Budget::default(),
+            video_idle: Arc::default(),
+            audio_idle: Arc::default(),
+            mic_muted: Arc::default(),
+        });
         Ok(Self { worker: Some(worker), rx, stop, file, peak: 0 })
     }
     fn drain(&mut self) -> Result<()> {
         for event in self.rx.try_iter() {
             match event {
-                win::CaptureMsg::Event(void_core::CaptureEvent::AudioPeak { percent, .. }) => {
+                void_core::CaptureMsg::Event(void_core::CaptureEvent::AudioPeak {
+                    percent,
+                    ..
+                }) => {
                     self.peak = self.peak.max(percent);
                 }
-                win::CaptureMsg::Event(void_core::CaptureEvent::Fatal(msg)) => {
+                void_core::CaptureMsg::Event(void_core::CaptureEvent::Fatal(msg)) => {
                     anyhow::bail!("{msg}")
                 }
-                win::CaptureMsg::Packet(p) if p.track == TrackId::Mix => {
+                void_core::CaptureMsg::Event(void_core::CaptureEvent::AudioLost { .. }) => {
+                    anyhow::bail!("Windows не отдала звук процесса")
+                }
+                void_core::CaptureMsg::Packet(p) if p.track == TrackId::Mix => {
                     // ADTS, AAC-LC, 48 kHz stereo. Used only for inspecting the test tones.
                     let len = p.data.bytes.len() + 7;
                     ensure!(len < 8192, "Слишком большой пакет AAC");

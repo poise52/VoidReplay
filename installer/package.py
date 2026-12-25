@@ -13,7 +13,7 @@ VERSION = tomllib.loads((ROOT / "Cargo.toml").read_text("utf-8"))["workspace"]["
 NAME = f"VoidReplay-{VERSION}"
 SOURCE = (
     ".cargo/config.toml", ".gitignore", "Cargo.toml", "Cargo.lock", "README.md", "TESTS.md",
-    "THIRD-PARTY.md", "VERSIONING.md", "clippy.toml", "deny.toml", "rustfmt.toml", "build.ps1",
+    "THIRD-PARTY.md", "VERSIONING.md", "clippy.toml", "deny.toml", "rustfmt.toml", "rust-toolchain.toml", "build.ps1",
     "crates/*/Cargo.toml", "crates/*/build.rs", "crates/*/src/**/*.rs", "crates/core/src/strings.tsv",
     "assets/*", "dox/*.md", ".github/*.md", "crates/ui/fonts/*",
     "crates/media-ffmpeg/wrapper.h", "crates/updates/src/publisher.b64",

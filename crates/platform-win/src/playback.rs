@@ -2,6 +2,7 @@
 //!
 //! WinRT callbacks only signal availability. The worker exclusively owns the
 //! playback session, the D3D11 immediate context and the staging texture.
+use crossbeam_channel::Sender;
 use std::{path::Path, time::Duration};
 
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +34,22 @@ pub struct Frame {
     pub height: u32,
     /// Tightly packed BGRA with opaque alpha, first row at the top.
     pub bgra: Vec<u8>,
+    recycle: Sender<Vec<u8>>,
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        // The output of a closed clip or another size no longer takes buffers.
+        let _ = self.recycle.try_send(std::mem::take(&mut self.bgra));
+    }
+}
+
+/// Copy one row of BGRA pixels and drop the undefined alpha of the video surface.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn opaque(line: &mut [u8], pixels: &[u8]) {
+    for (dst, src) in line.as_chunks_mut::<4>().0.iter_mut().zip(pixels.as_chunks::<4>().0) {
+        *dst = (u32::from_le_bytes(*src) | 0xff00_0000).to_le_bytes();
+    }
 }
 
 #[cfg(windows)]
@@ -40,8 +57,9 @@ pub use imp::Player;
 
 #[cfg(windows)]
 mod imp {
-    use super::{Duration, Frame, Path, PlaybackError::Message, Result, State};
-    use crossbeam_channel::{Receiver, Sender, bounded};
+    use super::Sender;
+    use super::{Duration, Frame, Path, PlaybackError::Message, Result, State, opaque};
+    use crossbeam_channel::{Receiver, bounded};
     use std::{
         marker::PhantomData,
         rc::Rc,
@@ -132,6 +150,8 @@ mod imp {
         surface: IDirect3DSurface,
         width: u32,
         height: u32,
+        recycle: Sender<Vec<u8>>,
+        spare: Receiver<Vec<u8>>,
     }
     fn fit(width: u32, height: u32, fullscreen: bool) -> (u32, u32) {
         // Use the tighter constraint and round to an even pixel size for 4:2:0 video.
@@ -210,7 +230,9 @@ mod imp {
             let dxgi: IDXGISurface = render.cast()?;
             // SAFETY: single-plane texture and owned COM reference live through the call.
             let surface = unsafe { CreateDirect3D11SurfaceFromDXGISurface(&dxgi) }?.cast()?;
-            Ok(Self { ctx, render, readback, surface, width, height })
+            // One frame waits in the mailbox while the UI uploads another.
+            let (recycle, spare) = bounded(2);
+            Ok(Self { ctx, render, readback, surface, width, height, recycle, spare })
         }
         fn read(&self, player: &MediaPlayer) -> Result<Frame> {
             player.CopyFrameToVideoSurface(&self.surface)?;
@@ -232,19 +254,18 @@ mod imp {
                 return Err(Message("Неверная ширина строки видео"));
             }
             // fit() limits storage to 1920 × 1080 × 4 bytes, including extreme source sizes.
-            let mut bgra = Vec::with_capacity(row * rows);
-            for y in 0..rows {
+            let mut bgra = self.spare.try_recv().unwrap_or_default();
+            bgra.resize(row * rows, 0);
+            for (y, line) in bgra.chunks_exact_mut(row).enumerate() {
                 let start = mapped.pData.cast::<u8>().wrapping_add(y * pitch);
                 // SAFETY: y is within the texture height. The live read mapping
                 // provides at least 'row' initialized bytes from this start,
                 // excluding all alignment padding.
                 let pixels = unsafe { std::slice::from_raw_parts(start, row) };
-                bgra.extend_from_slice(pixels);
+                opaque(line, pixels);
             }
-            for alpha in bgra.iter_mut().skip(3).step_by(4) {
-                *alpha = 255;
-            }
-            Ok(Frame { width: self.width, height: self.height, bgra })
+            let recycle = self.recycle.clone();
+            Ok(Frame { width: self.width, height: self.height, bgra, recycle })
         }
     }
 
@@ -468,18 +489,20 @@ mod imp {
                 ended: self.ended,
             })
         }
+        /// On failure the current picture size stays in use until the next switch.
         pub fn set_fullscreen(&mut self, fullscreen: bool) -> Result<()> {
-            if self.fullscreen != fullscreen {
-                if self.output.is_some() {
-                    let width = self.session.NaturalVideoWidth()?;
-                    let height = self.session.NaturalVideoHeight()?;
-                    if fit(width, height, fullscreen) != fit(width, height, self.fullscreen) {
-                        self.output = Some(Output::new(width, height, fullscreen)?);
-                        // A paused decoder won't emit another callback until playback resumes.
-                        self.flags.fetch_or(FRAME, Ordering::Release);
-                    }
+            if self.fullscreen == fullscreen {
+                return Ok(());
+            }
+            self.fullscreen = fullscreen;
+            if let Some(current) = &self.output {
+                let width = self.session.NaturalVideoWidth()?;
+                let height = self.session.NaturalVideoHeight()?;
+                if fit(width, height, fullscreen) != (current.width, current.height) {
+                    self.output = Some(Output::new(width, height, fullscreen)?);
+                    // A paused decoder won't emit another callback until playback resumes.
+                    self.flags.fetch_or(FRAME, Ordering::Release);
                 }
-                self.fullscreen = fullscreen;
             }
             Ok(())
         }
@@ -654,5 +677,31 @@ impl Player {
     }
     fn unsupported<T>() -> Result<T> {
         Err(PlaybackError::Message("Плеер доступен только на Windows"))
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::{Frame, opaque};
+
+    #[test]
+    fn rows_keep_their_colour_and_become_opaque() {
+        let mut line = [0; 8];
+        opaque(&mut line, &[1, 2, 3, 0, 4, 5, 6, 128]);
+        assert_eq!(line, [1, 2, 3, 255, 4, 5, 6, 255]);
+    }
+
+    #[test]
+    fn shown_frames_return_their_buffer_only_to_a_live_output() {
+        let (recycle, spare) = crossbeam_channel::bounded(2);
+        let frame =
+            |byte| Frame { width: 1, height: 1, bgra: vec![byte; 4], recycle: recycle.clone() };
+        let late = frame(9);
+        for byte in 0..3 {
+            drop(frame(byte));
+        }
+        assert_eq!(spare.try_iter().collect::<Vec<_>>(), [vec![0; 4], vec![1; 4]]);
+        drop(spare);
+        drop(late);
     }
 }

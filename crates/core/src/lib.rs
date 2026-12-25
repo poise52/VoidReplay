@@ -6,6 +6,8 @@
 pub mod encoder;
 pub use encoder::Encoder;
 pub mod audio_dsp;
+pub mod capture;
+pub mod compat;
 pub mod export;
 pub mod frame_clock;
 pub mod games;
@@ -23,12 +25,15 @@ pub mod updates;
 pub use audio_dsp::{
     AUDIO_BLOCK_FRAMES, AUDIO_SAMPLE_RATE, PcmAlignmentWindow, StereoFrame, StereoLookaheadLimiter,
 };
+pub use capture::{Capture, CaptureJob, CaptureMsg};
+pub use compat::WindowsBuild;
 pub use frame_clock::FrameClock;
 pub use hotkeys::{HotkeyError, parse_key, validate_keys};
 pub use mp4::{Mp4PrefixError, readable_prefix};
 pub use nal::has_nal;
 pub use ring::{
-    Budget, LIMIT, Packet, Payload, Request, SWEEP_MARGIN, encoder_reserve, trim_history,
+    Budget, Packet, Payload, Request, STALL_SECONDS, SWEEP_MARGIN, encoder_reserve, history_bytes,
+    trim_history,
 };
 pub use settings::{Settings, SettingsError};
 pub use types::{

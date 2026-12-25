@@ -440,6 +440,12 @@ pub fn render(ui: &mut Ui, state: &UiState, commands: &mut Vec<UiCommand>) {
                 };
                 let peak = state.status.peaks.get(i).copied().unwrap_or(0);
                 changed |= channel(ui, c, &mut cfg, i, enabled, peak);
+                if i == 0 && enabled && state.status.game_lost {
+                    ui.colored_label(
+                        theme::RED,
+                        tr(ui, "Windows не отдала звук игры. Перезапустите захват или выберите «Весь звук Windows». Тогда в клип попадут и другие программы."),
+                    );
+                }
                 if i == 1 && enabled {
                     changed |= mute_row(ui, c, state, &mut cfg, peak);
                 }

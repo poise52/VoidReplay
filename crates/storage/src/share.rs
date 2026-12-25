@@ -208,11 +208,12 @@ impl Share {
         // the explicitly marked frame bounds, preserving manually typed times.
         if self.edit.at_frames != [false; 2] {
             let mut index = super::FrameIndex::new(src);
+            let stop = AtomicBool::new(false);
             if self.edit.at_frames[0] {
-                self.start = index.resolve(self.start, 0)?;
+                self.start = index.resolve(self.start, 0, &stop)?;
             }
             if self.edit.at_frames[1] {
-                self.end = index.resolve(self.end, 0)?;
+                self.end = index.resolve(self.end, 0, &stop)?;
             }
         }
         let mut rate = self.bitrate()?;

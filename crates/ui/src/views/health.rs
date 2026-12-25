@@ -40,7 +40,13 @@ fn describe(state: &UiState, s: &Sample) -> String {
     } else {
         signal(1)
     };
-    let sound = if live.audio == "off" { "Выключен" } else { signal(0) };
+    let sound = if live.audio == "off" {
+        "Выключен"
+    } else if st.game_lost {
+        "Связь потеряна"
+    } else {
+        signal(0)
+    };
     let chat = if live.chat == 0 { "Выключен" } else { signal(2) };
     let video = if !st.active {
         "Захват остановлен"

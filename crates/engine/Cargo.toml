@@ -11,5 +11,4 @@ workspace = true
 crossbeam-channel = { workspace = true }
 serde = { workspace = true }
 void-core = { workspace = true }
-void-platform-win = { workspace = true }
 void-storage = { workspace = true }

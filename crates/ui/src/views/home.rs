@@ -539,6 +539,7 @@ pub fn render(
         out.push(UiCommand::UpdateSettings(Box::new(next)));
     }
     let mut audio = match cfg.audio.as_str() {
+        "game" if st.game_lost => "Без звука",
         "game" => "Звук игры",
         "system" => "Звук Windows",
         _ => "Без звука",

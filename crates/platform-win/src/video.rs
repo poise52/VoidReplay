@@ -628,9 +628,24 @@ mod imp {
 
     pub(super) fn available_encoders() -> Vec<Encoder> {
         let cards = create_factory()
-            .map(|factory| adapters::enumerate(&factory, |_| {}))
-            .unwrap_or_default();
+            .map_or_else(|_| Vec::new(), |factory| adapters::enumerate(&factory, |_| {}));
         selection::available(&cards, encoder_present)
+    }
+
+    pub(super) fn graphics_cards() -> Vec<String> {
+        let mut lines = Vec::new();
+        match create_factory() {
+            Ok(factory) => {
+                let cards = adapters::enumerate(&factory, |problem| lines.push(problem));
+                lines.extend(
+                    cards
+                        .iter()
+                        .map(|card| format!("{} · {}", card.name(), card.device.driver_info())),
+                );
+            }
+            Err(error) => lines.push(error.to_string()),
+        }
+        lines
     }
 
     fn check_sdr(dxgi: &IDXGIFactory1, display: HMONITOR) -> Result<(), PlatformError> {
@@ -1323,7 +1338,8 @@ mod imp {
         let started = unsafe { GetTickCount64() };
         let mut next_health = started.saturating_add(1000);
         let mut next_mode = started;
-        let mut mode = input::DesktopMode::default();
+        let windows = crate::system::windows_build();
+        let mut mode = input::DesktopMode::new(windows);
         let mut watch = None;
         let mut cadence = input::Cadence::default();
         let mut next_warning = started;
@@ -1424,7 +1440,7 @@ mod imp {
                 };
                 if changed {
                     if display != Some(screen) {
-                        mode = input::DesktopMode::default();
+                        mode = input::DesktopMode::new(windows);
                     }
                     current_display = screen.handle;
                     display = Some(screen);
@@ -1716,6 +1732,11 @@ pub fn available_encoders() -> Vec<Encoder> {
     {
         vec![Encoder::Auto, Encoder::Cpu]
     }
+}
+
+#[cfg(windows)]
+pub(crate) fn graphics_cards() -> Vec<String> {
+    imp::graphics_cards()
 }
 
 /// Keep WinRT initialized on the recorder thread between captures.

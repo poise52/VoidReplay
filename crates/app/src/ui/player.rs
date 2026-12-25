@@ -6,7 +6,10 @@ mod step;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use eframe::{egui_wgpu::RenderState, wgpu};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -19,6 +22,8 @@ struct Mailbox {
     commands: Vec<Cmd>,
     state: Option<Result<State, String>>,
     warning: Option<String>,
+    /// Aborts the probe behind a frame step once a newer command replaces it.
+    interrupt: Arc<AtomicBool>,
     frame: Option<Frame>,
     decoded: u64,
     quit: bool,
@@ -36,6 +41,9 @@ impl Mailbox {
             self.decoded = 0;
             self.fullscreen = false;
         }
+        if matches!(cmd, Cmd::Open { .. } | Cmd::Close | Cmd::Seek(_) | Cmd::Pause(false)) {
+            self.interrupt.store(true, Ordering::Release);
+        }
         // Frame steps are relative, unlike seeks. Coalesce bursts while a probe is running.
         if let Cmd::Step(delta) = &mut cmd {
             if let Some(Cmd::Step(prev)) = self.commands.iter().find(|c| matches!(c, Cmd::Step(_)))
@@ -48,6 +56,11 @@ impl Mailbox {
         // Keep only the last slider/seek value. A close or a new file always wins.
         self.commands.retain(|prev| std::mem::discriminant(prev) != std::mem::discriminant(&cmd));
         self.commands.push(cmd);
+    }
+
+    fn take(&mut self) -> Vec<Cmd> {
+        self.interrupt.store(false, Ordering::Release);
+        std::mem::take(&mut self.commands)
     }
 
     fn publish(
@@ -115,15 +128,15 @@ fn run(shared: &Mutex<Mailbox>, rx: &Receiver<()>, ctx: &egui::Context) {
         if player.is_none() && rx.recv().is_err() {
             break;
         }
-        let (serial, commands, fullscreen) = {
+        let (serial, commands, fullscreen, interrupt) = {
             let Ok(mut m) = shared.lock() else { break };
             if m.quit {
                 break;
             }
             let _ = rx.try_recv();
-            (m.serial, std::mem::take(&mut m.commands), m.fullscreen)
+            (m.serial, m.take(), m.fullscreen, Arc::clone(&m.interrupt))
         };
-        let forced = !commands.is_empty();
+        let mut forced = !commands.is_empty();
         if matches!(commands.first(), Some(Cmd::Open { .. } | Cmd::Close)) {
             player = None;
             idle = false;
@@ -136,7 +149,7 @@ fn run(shared: &Mutex<Mailbox>, rx: &Receiver<()>, ctx: &egui::Context) {
                 if runtime.is_none() && matches!(cmd, Cmd::Open { .. }) {
                     runtime = Some(Player::worker_runtime()?);
                 }
-                if let Err(e) = steps.apply(player.as_mut(), &cmd) {
+                if let Err(e) = steps.apply(player.as_mut(), &cmd, &interrupt) {
                     warning = Some(e.to_string());
                 }
                 if matches!(cmd, Cmd::Step(_)) {
@@ -152,7 +165,10 @@ fn run(shared: &Mutex<Mailbox>, rx: &Receiver<()>, ctx: &egui::Context) {
                 }
             }
             let Some(p) = &mut player else { return Ok(None) };
-            p.set_fullscreen(fullscreen)?;
+            if let Err(e) = p.set_fullscreen(fullscreen) {
+                warning = Some(format!("Прежний размер видео сохранён · {e}"));
+                forced = true;
+            }
             let frame = p.poll(poll_interval(forced, idle))?;
             if !forced && frame.is_none() && last.elapsed() < Duration::from_millis(150) {
                 return Ok(None);
@@ -205,6 +221,13 @@ fn run(shared: &Mutex<Mailbox>, rx: &Receiver<()>, ctx: &egui::Context) {
     }
 }
 
+/// Copies outlive a renderer that crashed or was killed while closing.
+pub(super) fn clean_temp() {
+    let _ = thread::Builder::new()
+        .name("void-temp".into())
+        .spawn(|| compat::sweep(&std::env::temp_dir()));
+}
+
 struct Worker {
     shared: Arc<Mutex<Mailbox>>,
     tx: Sender<()>,
@@ -231,6 +254,7 @@ impl Drop for Worker {
     fn drop(&mut self) {
         if let Ok(mut m) = self.shared.lock() {
             m.quit = true;
+            m.interrupt.store(true, Ordering::Release);
         }
         let _ = self.tx.try_send(());
         if let Some(handle) = self.handle.take() {
@@ -513,5 +537,23 @@ mod tests {
         assert!(!m.publish(serial, Err("старый файл".into()), None));
         assert!(m.state.is_none());
         assert!(matches!(m.commands.as_slice(), [Cmd::Close]));
+    }
+
+    #[test]
+    fn only_a_new_position_or_clip_stops_a_frame_step() {
+        let mut m = Mailbox::default();
+        for (cmd, stops) in [
+            (Cmd::Step(1), false),
+            (Cmd::Volume(0.5), false),
+            (Cmd::Pause(true), false),
+            (Cmd::Pause(false), true),
+            (Cmd::Seek(1.), true),
+            (Cmd::Close, true),
+        ] {
+            m.take();
+            assert!(!m.interrupt.load(Ordering::Acquire));
+            m.push(cmd);
+            assert_eq!(m.interrupt.load(Ordering::Acquire), stops);
+        }
     }
 }
